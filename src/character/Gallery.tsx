@@ -22,17 +22,17 @@ export const CharacterGallery: React.FC = () => (
   <AbsoluteFill style={{ background: "#262a3b", flexDirection: "column", justifyContent: "space-around", padding: "10px 0" }}>
     <div style={{ display: "flex", justifyContent: "space-around" }}>
       {POSES.map((p) => (
-        <Cell key={p} label={`${p} / front`} w={180}><Character pose={p} facing={0} height={195} startFrame={p === "idle" ? 0 : 6} /></Cell>
+        <Cell key={p} label={`${p} / front`} w={180}><Character pose={p} facing={0} height={170} startFrame={p === "idle" ? 0 : 6} /></Cell>
       ))}
     </div>
     <div style={{ display: "flex", justifyContent: "space-around" }}>
       {POSES.map((p) => (
-        <Cell key={p} label={`${p} / side`} w={180}><Character pose={p} facing={1} height={195} startFrame={p === "walk" ? 3 : p === "excited" ? 4 : 6} /></Cell>
+        <Cell key={p} label={`${p} / side`} w={180}><Character pose={p} facing={1} height={170} startFrame={p === "walk" ? 3 : p === "excited" ? 4 : 6} /></Cell>
       ))}
     </div>
     <div style={{ display: "flex", justifyContent: "space-around" }}>
       {EXPRS.map((x) => (
-        <Cell key={x} label={`expr: ${x}`} w={200}><Character pose="idle" expression={x} facing={0} height={195} talking={x === "talk"} /></Cell>
+        <Cell key={x} label={`expr: ${x}`} w={200}><Character pose="idle" expression={x} facing={0} height={170} talking={x === "talk"} /></Cell>
       ))}
     </div>
   </AbsoluteFill>

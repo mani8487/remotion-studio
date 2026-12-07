@@ -7,6 +7,9 @@ export type FaceProps = {
   blink: number;
   look: V2;
   talk: number | null; // 0..1 mouth openness while talking
+  t?: number; // loop frame (hair flutter)
+  kick?: number; // hair kick in degrees
+  loop?: number; // pose loop length (hair flutter period)
 };
 
 const OUT = { stroke: C.outline, strokeWidth: OL, strokeLinejoin: "round" as const, strokeLinecap: "round" as const };
@@ -102,48 +105,66 @@ const Ear: React.FC<{ x: number; y: number; flip?: number }> = ({ x, y, flip = 1
 );
 
 // ------------------------------------------------------------------ hair
-const pt = (cx: number, cy: number, rx: number, ry: number, deg: number): V2 => [
-  cx + rx * Math.cos((deg * Math.PI) / 180),
-  cy + ry * Math.sin((deg * Math.PI) / 180),
+const TAU = Math.PI * 2;
+
+/** one swoopy hair tuft rooted at (x,y), pointing along screen angle `dir` (deg), with a hooked tip */
+type TuftDef = { x: number; y: number; dir: number; len: number; w: number; curl: number; gain: number };
+const tuftPath = (len: number, w: number, curl: number) => {
+  const tx = curl * len * 0.55;
+  return `M ${-w} 10 C ${-w * 1.1} ${-len * 0.4} ${tx * 0.3 - w * 0.4} ${-len * 0.85} ${tx} ${-len}
+    C ${tx * 0.9 + w * 0.7} ${-len * 0.72} ${w * 1.2} ${-len * 0.35} ${w} 10 Z`;
+};
+const Tufts: React.FC<{ defs: TuftDef[]; t: number; kick: number; loop: number }> = ({ defs, t, kick, loop }) => (
+  <g fill={C.hair} {...OUT}>
+    {defs.map((d, i) => {
+      const flutter = 4.5 * Math.sin((TAU * (t - 3 - i * 1.7)) / loop + i * 1.3) + 2.5 * Math.sin((TAU * (t - 5 - i)) / (loop / 2) + i);
+      const rot = d.dir + 90 + kick * d.gain + flutter * d.gain;
+      return <path key={i} d={tuftPath(d.len, d.w, d.curl)} transform={`translate(${d.x} ${d.y}) rotate(${rot})`} />;
+    })}
+  </g>
+);
+
+const onCap = (deg: number, rx: number, ry: number, cy: number): [number, number] => [
+  rx * Math.cos((deg * Math.PI) / 180), cy + ry * Math.sin((deg * Math.PI) / 180),
+];
+const mk = (deg: number, len: number, w: number, curl: number, gain: number, sweep: number, rx = 112, ry = 112, cy = 150): TuftDef => {
+  const [x, y] = onCap(deg, rx, ry, cy);
+  return { x, y, dir: deg + sweep, len, w, curl, gain };
+};
+// front: full swoopy crown, longer tufts sweep to the character's left (screen left), little curled flick at the front
+const TUFTS_FRONT: TuftDef[] = [
+  mk(-172, 96, 36, -1, 1.2, -14), mk(-140, 122, 40, -1, 1.4, -20), mk(-106, 110, 38, -0.8, 1.5, -12),
+  mk(-76, 128, 40, -1, 1.3, -22), mk(-44, 100, 36, 0.5, 1.1, 0), mk(-14, 74, 30, 0.9, 0.9, 14),
+  { x: -44, y: 74, dir: -112, len: 76, w: 22, curl: -1, gain: 1.6 }, // front flick
+];
+const TUFTS_SIDE: TuftDef[] = [
+  mk(-66, 92, 34, 0.6, 1.2, 0, 118, 120, 160), mk(-96, 120, 40, -0.5, 1.4, -12, 118, 120, 160),
+  mk(-128, 124, 40, -1, 1.5, -26, 118, 120, 160), mk(-160, 104, 38, -1, 1.2, -22, 118, 120, 160),
+  mk(180, 80, 32, -0.9, 1.4, -10, 118, 120, 160),
+  { x: 66, y: 62, dir: -70, len: 64, w: 20, curl: 0.9, gain: 1.6 },
 ];
 
-function spikePath(cx: number, cy: number, rx: number, ry: number, from: number, to: number, n: number, jit: number[], sweep: number): string {
-  const step = (to - from) / n;
-  let d = "";
-  for (let i = 0; i < n; i++) {
-    const a0 = from + i * step;
-    const a1 = a0 + step;
-    const b0 = pt(cx, cy, rx, ry, a0);
-    const b1 = pt(cx, cy, rx, ry, a1);
-    const k = jit[i % jit.length];
-    const tip = pt(cx, cy, rx * k, ry * k, a0 + step * 0.5 + sweep);
-    if (i === 0) d += `M ${b0[0]} ${b0[1]} `;
-    const c0: V2 = [(b0[0] + tip[0]) / 2 - sweep * 0.3, (b0[1] + tip[1]) / 2];
-    d += `Q ${c0[0]} ${c0[1]} ${tip[0]} ${tip[1]} Q ${(tip[0] + b1[0]) / 2 + 3} ${(tip[1] + b1[1]) / 2 + 6} ${b1[0]} ${b1[1]} `;
-  }
-  return d;
-}
-
-const JIT = [1.2, 1.34, 1.24, 1.42, 1.26, 1.38, 1.22, 1.32, 1.2];
-const HAIR_FRONT =
-  spikePath(0, 156, 126, 132, 188, 352, 9, JIT, 6) +
-  "L 130 176 L 124 140 L 112 120 L 96 78 L 72 102 L 38 62 L 8 96 L -28 58 L -62 98 L -98 72 L -118 118 L -126 150 Z";
-
-const HAIR_SIDE =
-  spikePath(0, 156, 124, 128, -52, -214, 9, JIT, -8) +
-  "L -112 224 Q -78 236 -48 214 L -30 178 L -22 120 L 14 92 L 52 80 L 84 96 L 96 74 Q 90 64 60 54 Z";
+const CAP_FRONT = "M -128 176 C -142 66 -84 22 0 22 C 84 22 142 66 128 176 L 112 182 L -112 182 Z";
+const FRINGE_FRONT =
+  "M -128 176 C -142 66 -84 22 0 22 C 84 22 142 66 128 176 L 112 182 C 110 150 100 120 90 100 " +
+  "C 84 84 70 92 60 82 C 50 98 36 96 26 80 C 14 98 -4 98 -14 82 C -26 100 -50 100 -62 84 " +
+  "C -72 98 -86 104 -90 112 C -100 130 -110 150 -112 182 Z";
+const HAIR_SIDE_PATH =
+  "M 98 74 C 84 20 20 6 -50 22 C -110 36 -138 100 -130 170 C -126 214 -106 238 -82 242 Q -52 246 -38 218 " +
+  "L -30 178 L -26 132 C -10 100 20 86 50 84 C 70 82 88 96 98 80 Z";
 
 // ------------------------------------------------------------------ heads
-export const HeadFront: React.FC<FaceProps> = ({ uid, e, blink, look, talk }) => {
+export const HeadFront: React.FC<FaceProps> = ({ uid, e, blink, look, talk, t = 0, kick = 0, loop = 96 }) => {
   const eyeY = 158;
   return (
     <g>
       <Ear x={-124} y={176} />
       <Ear x={124} y={176} flip={-1} />
-      <path d={HAIR_FRONT} fill={C.hair} {...OUT} />
+      <Tufts defs={TUFTS_FRONT} t={t} kick={kick} loop={loop} />
+      <path d={CAP_FRONT} fill={C.hair} {...OUT} />
       <ellipse cx={0} cy={168} rx={121} ry={124} fill={C.skin} {...OUT} />
       {/* hair over forehead */}
-      <path d={HAIR_FRONT} fill={C.hair} {...OUT} strokeWidth={OL} />
+      <path d={FRINGE_FRONT} fill={C.hair} {...OUT} strokeWidth={OL} />
       <path d="M -100 150 Q -60 190 0 192" fill="none" stroke="none" />
       <Eye uid={uid} cx={-42} cy={eyeY} rx={35} ry={40} sign={-1} e={e} blink={blink} look={look} />
       <Eye uid={uid} cx={42} cy={eyeY} rx={35} ry={40} sign={1} e={e} blink={blink} look={look} />
@@ -156,7 +177,7 @@ export const HeadFront: React.FC<FaceProps> = ({ uid, e, blink, look, talk }) =>
   );
 };
 
-export const HeadSide: React.FC<FaceProps> = ({ uid, e, blink, look, talk }) => {
+export const HeadSide: React.FC<FaceProps> = ({ uid, e, blink, look, talk, t = 0, kick = 0, loop = 96 }) => {
   const shapes = (
     <>
       <circle cx={0} cy={168} r={120} />
@@ -168,8 +189,9 @@ export const HeadSide: React.FC<FaceProps> = ({ uid, e, blink, look, talk }) => 
     <g>
       <g fill={C.skin} stroke={C.outline} strokeWidth={OL * 2} strokeLinejoin="round">{shapes}</g>
       <g fill={C.skin}>{shapes}</g>
+      <Tufts defs={TUFTS_SIDE} t={t} kick={kick} loop={loop} />
       <Ear x={-12} y={194} />
-      <path d={HAIR_SIDE} fill={C.hair} {...OUT} />
+      <path d={HAIR_SIDE_PATH} fill={C.hair} {...OUT} />
       <Eye uid={uid} cx={56} cy={158} rx={36} ry={42} sign={1} e={e} blink={blink} look={[look[0] + 0.7, look[1]]} />
       <Brow x0={22} x1={92} y={112 + e.browY[1]} lift={e.browTilt[1]} />
       <g transform="translate(84 246)"><Mouth uid={uid} e={e} talk={talk} scale={0.55} /></g>
