@@ -17,6 +17,11 @@ const HEAD_S = 1.14;
  *   pose loops cleanly with its own period (idle/think/point/slump 96, walk/excited 24-48, panic 12).
  * - `point` / `think` raise their arm with an entry spring from frame 0 (overshoots ~20%). startFrame > 0 skips
  *   that spring (arm is already raised), startFrame = 0 plays it.
+ * - Headroom (measured over a full loop, topmost hair/hand/fx pixel above the div top, as a fraction of height; front/side):
+ *   idle 0.175/0.164, think 0.157/0.146, point 0.170/0.155 (+entry spring), slump 0.095/0.023, walk 0.162/0.155,
+ *   panic 0.170/0.143 (incl. shock lines), excited >= 0.29 (measurement frame clipped; jump + raised hand + arcs).
+ *   Keep >= 0.30*height free above the div for excited, 0.20 for everything else. Feet stay on the bottom edge (+-0.005).
+ * - Wobble layer: legs ripple via 3 delayed lateral points (hip->ankle), torso bends via skewX (J.shear), head/hair lag.
  * - `point` limits: the arms are stubby (reach ~170 design units = 0.17*height from the shoulder), so the pointing
  *   hand reaches about 0.17*height forward/up of the shoulder plus a 0.06*height finger. Headroom: keep ~0.1*height
  *   free above the character (hair + head bounce reach -0.07*height above the div top) and ~0.25*height free to the
@@ -27,6 +32,16 @@ const OUT = { stroke: C.outline, strokeLinejoin: "round" as const, strokeLinecap
 /** rubber-hose limb through a bent middle joint */
 const hose = (s: V2, k: V2, e: V2) => `M ${s[0]} ${s[1]} Q ${2 * k[0] - (s[0] + e[0]) / 2} ${2 * k[1] - (s[1] + e[1]) / 2} ${e[0]} ${e[1]}`;
 const lerp2 = (a: V2, b: V2, t: number): V2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+/** smooth (Catmull-Rom -> cubic bezier) path through points */
+const smooth = (p: V2[]) => {
+  let d = `M ${p[0][0]} ${p[0][1]}`;
+  for (let i = 0; i < p.length - 1; i++) {
+    const a = p[Math.max(0, i - 1)], b = p[i], c = p[i + 1], e = p[Math.min(p.length - 1, i + 2)];
+    d += ` C ${b[0] + (c[0] - a[0]) / 6} ${b[1] + (c[1] - a[1]) / 6} ${c[0] - (e[0] - b[0]) / 6} ${c[1] - (e[1] - b[1]) / 6} ${c[0]} ${c[1]}`;
+  }
+  return d;
+};
 
 const Tube: React.FC<{ d: string; w: number; fill: string }> = ({ d, w, fill }) => (
   <>
@@ -83,20 +98,26 @@ const Arm: React.FC<{ s: V2; a: ArmJ; far?: boolean; view: View }> = ({ s, a, fa
   const k = ik(s, t, L_ARM, L_ARM, a.dir);
   const skin = far ? C.skinSh : C.skin;
   const shirt = far ? C.shirtSh : C.shirt;
-  const sleeveEnd = lerp2(s, k, 0.5);
-  const sw = view === "front" ? 46 : 50;
+  // short tapered cloth sleeve: wide at the shoulder, hugging the stubby arm at the cuff
   const ang = Math.atan2(k[1] - s[1], k[0] - s[0]);
-  const nx = -Math.sin(ang), ny = Math.cos(ang);
-  const cx = sleeveEnd[0], cy = sleeveEnd[1];
-  const mid = lerp2(s, sleeveEnd, 0.45);
+  const dx = Math.cos(ang), dy = Math.sin(ang);
+  const nx = -dy, ny = dx;
+  const len = 40;
+  const w0 = view === "front" ? 23 : 25; // half width at the shoulder
+  const w1 = 16; // half width at the cuff (arm tube is 21 wide + outline)
+  const ex = s[0] + dx * len, ey = s[1] + dy * len;
+  const P = (x: number, y: number, o: number, off: number): string => `${x + nx * o + dx * off} ${y + ny * o + dy * off}`;
+  const sleeve =
+    `M ${P(s[0], s[1], w0, 0)} L ${P(ex, ey, w1, 0)} Q ${P(ex, ey, 0, 4)} ${P(ex, ey, -w1, 0)} L ${P(s[0], s[1], -w0, 0)} ` +
+    `Q ${P(s[0], s[1], 0, -w0 * 1.1)} ${P(s[0], s[1], w0, 0)} Z`;
+  const line = far ? C.shirt : C.shirtSh;
   return (
     <g>
       <Tube d={hose(s, k, t)} w={21} fill={skin} />
       <Hand at={t} far={far} from={k} point={a.point} />
-      <Tube d={`M ${s[0]} ${s[1]} L ${sleeveEnd[0]} ${sleeveEnd[1]}`} w={sw} fill={shirt} />
-      {/* sleeve cuff + fold creases */}
-      <path d={`M ${cx + nx * sw * 0.42} ${cy + ny * sw * 0.42} L ${cx - nx * sw * 0.42} ${cy - ny * sw * 0.42}`} stroke={far ? C.shirt : C.shirtSh} strokeWidth={6} strokeLinecap="round" fill="none" />
-      <path d={`M ${mid[0] + nx * 12} ${mid[1] + ny * 12} Q ${mid[0] + 6} ${mid[1] - 4} ${mid[0] - nx * 14} ${mid[1] - ny * 14}`} stroke={far ? C.shirt : C.shirtSh} strokeWidth={5} strokeLinecap="round" fill="none" />
+      <path d={sleeve} fill={shirt} {...OUT} strokeWidth={OL} />
+      {/* small cuff line only */}
+      <path d={`M ${P(ex, ey, w1 - 3, -5)} L ${P(ex, ey, -(w1 - 3), -5)}`} stroke={line} strokeWidth={4} strokeLinecap="round" fill="none" />
     </g>
   );
 };
@@ -178,12 +199,22 @@ const Character: React.FC<CharacterProps> = ({
   const legsData = J.legs.map((l: LegJ, i: number) => {
     const hip: V2 = [hipX[i] + J.bx, HIP_Y + J.by];
     const ank: V2 = [l.ax, l.ay];
-    const knee = ik(hip, ank, L_LEG, L_LEG, l.dir);
-    // noodle flop: bow the knee sideways (perpendicular to hip->ankle)
+    let knee = ik(hip, ank, L_LEG, L_LEG, l.dir);
+    // front view: the IK knee only gives a subtle static outward bow (motion comes from the travelling wave)
+    if (front) knee = lerp2(lerp2(hip, ank, 0.5), knee, 0.3);
+    // travelling wave: 3 points along the leg pushed sideways with growing delay hip -> ankle
     const dl = Math.max(1, Math.hypot(ank[0] - hip[0], ank[1] - hip[1]));
-    knee[0] += (-(ank[1] - hip[1]) / dl) * (l.bow ?? 0);
-    knee[1] += ((ank[0] - hip[0]) / dl) * (l.bow ?? 0);
-    return { hip, ank, knee, l };
+    const nx = -(ank[1] - hip[1]) / dl, ny = (ank[0] - hip[0]) / dl;
+    const ctl: V2 = [2 * knee[0] - (hip[0] + ank[0]) / 2, 2 * knee[1] - (hip[1] + ank[1]) / 2];
+    const w = l.wave ?? [0, 0, 0];
+    const pts: V2[] = [hip, ...[0.25, 0.5, 0.75].map((u, j): V2 => {
+      const q = 1 - u;
+      return [
+        q * q * hip[0] + 2 * q * u * ctl[0] + u * u * ank[0] + nx * w[j],
+        q * q * hip[1] + 2 * q * u * ctl[1] + u * u * ank[1] + ny * w[j],
+      ];
+    }), ank];
+    return { hip, ank, knee, l, d: smooth(pts) };
   });
   const farIdx = front ? -1 : 1; // in side view leg/arm index 1 is the far one
   const legOrder = front ? [0, 1] : [1, 0];
@@ -217,11 +248,11 @@ const Character: React.FC<CharacterProps> = ({
           <g transform={`translate(0 ${1000}) scale(${J.sqx} ${J.sqy}) translate(0 ${-1000})`}>
             {/* legs */}
             {legOrder.map((i) => {
-              const { hip, ank, knee, l } = legsData[i];
+              const { ank, l, d } = legsData[i];
               const far = !front && i === farIdx;
               return (
                 <g key={`leg${i}`}>
-                  <Tube d={hose(hip, knee, ank)} w={26} fill={far ? C.skinSh : C.skin} />
+                  <Tube d={d} w={26} fill={far ? C.skinSh : C.skin} />
                   <Shoe x={ank[0]} y={ank[1]} rot={l.rot} view={view} far={far} side={i === 0 ? -1 : 1} />
                 </g>
               );
@@ -242,7 +273,7 @@ const Character: React.FC<CharacterProps> = ({
               {front && <path d="M -2 500 L 0 574" stroke={C.shortsSh} strokeWidth={5} />}
             </g>
             {/* torso + head + arms, rotated about the pelvis */}
-            <g transform={`translate(${J.bx} ${J.by}) rotate(${J.lean} 0 ${HIP_Y})`}>
+            <g transform={`translate(${J.bx} ${J.by}) rotate(${J.lean} 0 ${HIP_Y}) translate(0 ${HIP_Y}) skewX(${J.shear}) translate(0 ${-HIP_Y})`}>
               {!front && <Arm s={sh[1]} a={J.arms[1]} far view={view} />}
               <rect x={-21} y={262} width={42} height={70} rx={16} fill={C.skin} {...OUT} strokeWidth={OL} />
               {front ? (

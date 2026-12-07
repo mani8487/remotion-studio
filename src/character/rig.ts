@@ -20,12 +20,14 @@ export const OL = 7; // outline thickness per side (design units; 1000 = full he
 export type V2 = [number, number];
 export type View = "front" | "side";
 
-export type LegJ = { ax: number; ay: number; rot: number; dir: number; bow?: number };
+/** wave = lateral offsets (design units) of 3 points at 25/50/75% of the leg: a travelling wave hip -> ankle */
+export type LegJ = { ax: number; ay: number; rot: number; dir: number; bow?: number; wave?: [number, number, number] };
 export type ArmJ = { hx: number; hy: number; dir: number; point?: boolean };
 export type Joints = {
   bx: number;
   by: number;
   lean: number;
+  shear: number; // torso bend (skewX degrees about the pelvis): upper body lags the hips
   headRot: number;
   headDX: number;
   headDY: number;
@@ -81,7 +83,7 @@ export function ik(s: V2, e: V2, l1: number, l2: number, dir: number): V2 {
 }
 
 const base = (): Joints => ({
-  bx: 0, by: 0, lean: 0, headRot: 0, headDX: 0, headDY: 0, sqx: 1, sqy: 1,
+  bx: 0, by: 0, lean: 0, shear: 0, headRot: 0, headDX: 0, headDY: 0, sqx: 1, sqy: 1,
   legs: [{ ax: 0, ay: ANKLE_Y, rot: 0, dir: 1 }, { ax: 0, ay: ANKLE_Y, rot: 0, dir: -1 }],
   arms: [{ hx: 0, hy: 0, dir: 1 }, { hx: 0, hy: 0, dir: -1 }],
   look: [0, 0],
@@ -106,7 +108,7 @@ export function defaultExpression(p: Pose): Expression {
 let P = 96; // loop period used by W for the pose being evaluated (harmonics P, P/2, P/3 all divide it)
 const W = (t: number, lag: number, ph = 0) =>
   0.7 * sn(t - lag, P, ph) + 0.45 * sn(t - lag, P / 2, ph * 1.7 + 0.9) + 0.3 * sn(t - lag, P / 3, ph * 0.6 + 2.1);
-const WAMP: Record<Pose, number> = { idle: 1, think: 0.8, point: 0.7, slump: 0.8, panic: 0.5, excited: 0.45, walk: 0.4 };
+const WAMP: Record<Pose, number> = { idle: 1, think: 0.85, point: 0.75, slump: 0.85, panic: 0.6, excited: 0.6, walk: 0.55 };
 const LOOP: Record<Pose, number> = { idle: 96, think: 96, point: 96, slump: 96, panic: 12, excited: 48, walk: 24 };
 
 /** wobble + ground contact layer applied on top of every pose */
@@ -117,26 +119,33 @@ function finish(p: Pose, v: View, J: Joints, t: number, entry: number): Joints {
   P = LOOP[p];
   J.loop = P;
   const E = entry < 80 && p !== "walk" && p !== "excited" ? Math.exp(-entry / 9) * sn(entry, 16) : 0;
-  J.bx += (F ? 9 : 6) * a * W(t, 0) + 10 * E;
-  J.by += 4 * a * sn(t, P / 2, 0.4) + 5 * a * sn(t, P / 3, 1.3); // springy knees/hips
-  J.lean += 3.2 * a * W(t, 3, 0.5) + 6 * E;
-  J.headRot += 5.5 * a * W(t, 8, 1) - 9 * E;
-  J.headDX += 6 * a * W(t, 9, 0.4);
-  J.headDY += 3 * a * sn(t - 7, P / 2, 2);
-  J.kick = 14 * a * W(t, 11, 2) - 16 * E + (J.headRot - 0) * -0.35;
+  J.bx += (F ? 20 : 13) * a * W(t, 0) + 10 * E;
+  J.by += 7 * a * sn(t, P / 2, 0.4) + 8 * a * sn(t, P / 3, 1.3); // springy knees/hips
+  // squash & stretch of the whole tube (scaled about the ground, so feet stay planted)
+  const sq = a * (0.5 * sn(t - 2, P / 2, 1.1) + 0.5 * sn(t - 2, P / 3, 0.2));
+  J.sqy += 0.035 * sq;
+  J.sqx -= 0.025 * sq;
+  J.lean += 6 * a * W(t, 3, 0.5) + 6 * E;
+  J.shear += 8 * a * W(t, 6, 0.9) + 4 * E; // chest bends after the hips
+  J.headRot += 12 * a * W(t, 9, 1) - 9 * E;
+  J.headDX += 14 * a * W(t, 11, 0.4);
+  J.headDY += 7 * a * sn(t - 8, P / 2, 2);
+  J.kick = 28 * a * W(t, 13, 2) - 16 * E + J.headRot * -0.35;
   const hand = (A: ArmJ, i: number) => {
     if (A.point) {
-      A.hx += 6 * a * W(t, 6 + i * 2, i);
-      A.hy += 4 * a * W(t, 8, i + 1);
+      A.hx += 9 * a * W(t, 6 + i * 2, i);
+      A.hy += 6 * a * W(t, 8, i + 1);
       return;
     }
-    A.hx += (F ? 20 : 14) * a * W(t, 5 + i * 2, i * 1.3) * (F ? (i === 0 ? -1 : 1) * 0.6 + 0.4 : 1);
-    A.hy += 12 * a * W(t, 7 + i * 3, i * 0.9 + 1.2) + 26 * E;
+    A.hx += (F ? 36 : 26) * a * W(t, 5 + i * 3, i * 1.3) * (F ? (i === 0 ? -1 : 1) * 0.6 + 0.4 : 1);
+    A.hy += 22 * a * W(t, 8 + i * 3, i * 0.9 + 1.2) + 26 * E;
   };
   J.arms.forEach(hand);
   J.legs.forEach((l, i) => {
-    l.bow = (l.bow ?? 0) + 11 * a * W(t, 2 + i * 4, i * 2.2 + 0.3);
-    l.ax += (i === 0 ? 1 : -1) * 0; // feet stay planted
+    // noodle ripple: delay grows hip -> ankle so the wave travels down the leg; the ankle itself stays planted
+    const ph = i * 2.2 + 0.3;
+    l.wave = [20 * a * W(t, 3, ph), 30 * a * W(t, 7, ph), 22 * a * W(t, 11, ph)];
+    l.bow = 0;
     l.ay = groundAnkleY(l.rot, v) - (ANKLE_Y - l.ay);
   });
   return J;
