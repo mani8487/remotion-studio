@@ -5,6 +5,7 @@ const SR = 44100, DUR = 30, N = SR * DUR;
 const L = new Float32Array(N), R = new Float32Array(N);
 let seed = 12345;
 const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296) * 2 - 1;
+const TARGET_RMS_DB = -18.7; // tuned so ffmpeg ebur128 reads about -16 LUFS
 const BPM = 92, BEAT = 60 / BPM, BAR = BEAT * 4;
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const TAU = Math.PI * 2;
@@ -113,25 +114,35 @@ for (let bar = 0; bar * BAR < DUR; bar++) {
 pad(0, 4, [60, 64, 67, 71], 0.5, 0.2);
 pad(4, 10, [55, 59, 62, 64], 0.3, 0.2);
 // crash 14-20: tense low detuned pad, downward sweep, heartbeat
-pad(14, 6.4, [33, 40, 44, 51], 1.5, 1.0, 0.35);
-pad(14, 6.4, [45, 52, 56, 63], 0.8, 1.6, 0.25);
-add(14, 6, (t) => Math.sin(TAU * (110 * Math.exp(-t * 0.45)) * t) * 0.05 * sstep(0, 0.5, t) * (1 - sstep(5, 6, t)));
-for (let t = 14.1; t < 20; t += 60 / 66) heart(t, 0.6 + 0.4 * Math.sin((t - 14) / 6 * Math.PI) );
-{ let lp = 0; add(14, 6, (t) => { const n = rnd(); lp += (n - lp) * 0.02; return lp * 2.2 * 0.05 * sstep(0, 1, t); }); } // dark rumble
+pad(14, 6.4, [33, 40, 44, 51], 0.55, 1.0, 0.35);
+pad(14, 6.4, [45, 52, 56, 63], 0.35, 1.6, 0.25);
+add(14, 6, (t) => Math.sin(TAU * (110 * Math.exp(-t * 0.45)) * t) * 0.025 * sstep(0, 0.5, t) * (1 - sstep(5, 6, t)));
+for (let t = 14.1; t < 20; t += 60 / 66) heart(t, 0.45 + 0.25 * Math.sin((t - 14) / 6 * Math.PI) );
+{ let lp = 0; add(14, 6, (t) => { const n = rnd(); lp += (n - lp) * 0.02; return lp * 2.2 * 0.02 * sstep(0, 1, t); }); } // dark rumble
 // riser 13.5-14 + impact
 { let lp = 0; add(13.5, 0.5, (t) => { const k = t / 0.5; const n = rnd(); lp += (n - lp) * (0.05 + 0.5 * k * k); return lp * k * k * 0.3; }); }
 add(13.5, 0.5, (t) => Math.sin(TAU * (300 + 1500 * (t / 0.5) ** 2) * t) * 0.06 * (t / 0.5));
-add(14, 1.6, (t) => Math.sin(TAU * 40 * t * (1 - 0.15 * t)) * Math.exp(-t * 3.2) * 0.5 + Math.sin(TAU * 70 * t) * Math.exp(-t * 8) * 0.2);
+add(14, 1.6, (t) => Math.sin(TAU * 40 * t * (1 - 0.15 * t)) * Math.exp(-t * 3.2) * 0.4 + Math.sin(TAU * 70 * t) * Math.exp(-t * 8) * 0.15);
 { let lp = 0; add(14, 1.5, (t) => { const n = rnd(); lp += (n - lp) * Math.max(0.03, 0.5 * Math.exp(-t * 3)); return lp * Math.exp(-t * 3) * 0.5; }); }
 // resolve into calm at 20: warm pad swell
 pad(19.8, 6.2, [52, 55, 59, 64], 0.35, 0.2);
 // final chord 26-30 (held, fading)
-[48, 55, 59, 64, 67, 71, 76].forEach((m, i) => rhodes(27.6 + i * 0.03, 2.6, m, i < 3 ? 0.8 : 1, 1.5));
-[48, 52, 55, 59, 64].forEach((m) => pad(26.8, 3.2, [m], 0.4, 0.2));
+[48, 55, 59, 64, 67, 71, 76].forEach((m, i) => rhodes(27.6 + i * 0.03, 2.6, m, i < 3 ? 0.45 : 0.55, 1.5));
+[48, 52, 55, 59, 64].forEach((m) => pad(26.8, 3.2, [m], 0.3, 0.2));
 sub(27.6, 2.4, 36, 1);
-kick(27.6, 1); hat(27.6, 1, true);
+kick(27.6, 0.7); hat(27.6, 1, true);
 // vinyl bed
 { let lp = 0; for (let i = 0; i < N; i++) { const n = rnd(); lp += (n - lp) * 0.3; let v = lp * 0.004; if (Math.abs(rnd()) > 0.9994) v += rnd() * 0.05 * (0.4 + Math.abs(rnd())); L[i] += v; R[i] += v * (0.8 + 0.2 * rnd()); } }
+// voice-friendly EQ: peaking cut around 320 Hz (-4.5 dB), second dip at 450 Hz, gentle 35 Hz high-pass
+function biquad(b, type, f0, Q, gdb) {
+  const A = Math.pow(10, gdb / 40), w = TAU * f0 / SR, al = Math.sin(w) / (2 * Q), c = Math.cos(w);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === "peak") { b0 = 1 + al * A; b1 = -2 * c; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * c; a2 = 1 - al / A; }
+  else { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = (1 + c) / 2; a0 = 1 + al; a1 = -2 * c; a2 = 1 - al; }
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < N; i++) { const x0 = b[i]; const y0 = (b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = x0; y2 = y1; y1 = y0; b[i] = y0; }
+}
+for (const b of [L, R]) { biquad(b, "hp", 35, 0.7, 0); biquad(b, "peak", 320, 0.9, -4.5); biquad(b, "peak", 460, 1.2, -3); }
 // master: soft lowpass warmth, reverb-ish delay, fade, normalize
 function echo(buf, dl, fb, mix) { const d = Math.floor(dl * SR); for (let i = d; i < N; i++) buf[i] += buf[i - d] * fb * mix; }
 echo(L, 0.29, 0.5, 0.35); echo(R, 0.37, 0.5, 0.35); echo(L, 0.113, 0.4, 0.3); echo(R, 0.137, 0.4, 0.3);
@@ -139,10 +150,10 @@ for (const b of [L, R]) { let y = 0; for (let i = 0; i < N; i++) { y += (b[i] - 
 for (let i = 0; i < N; i++) { const t = i / SR; const g = Math.min(1, t / 0.15) * (t > 28.5 ? Math.pow(Math.max(0, (30 - t) / 1.5), 1.5) : 1); L[i] *= g; R[i] *= g; }
 let rms = 0, pk = 0; for (let i = 0; i < N; i++) { rms += L[i] * L[i] + R[i] * R[i]; pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i])); }
 rms = Math.sqrt(rms / (2 * N));
-let gain = Math.min(0.891 / pk, Math.pow(10, -16 / 20) / rms);
+let gain = Math.min(1.6 * 0.88 / pk, Math.pow(10, TARGET_RMS_DB / 20) / rms); gain *= 0.84;
 // soft clip to protect peaks
 const out = Buffer.alloc(N * 4);
-for (let i = 0; i < N; i++) { for (const [b, o] of [[L, 0], [R, 2]]) { let v = Math.tanh(b[i] * gain * 1.1) / Math.tanh(1.1); v = Math.max(-0.891, Math.min(0.891, v)); out.writeInt16LE(Math.round(v * 32767), i * 4 + o); } }
+for (let i = 0; i < N; i++) { for (const [b, o] of [[L, 0], [R, 2]]) { let v = Math.tanh(b[i] * gain * 1.1) / Math.tanh(1.1); v = Math.max(-0.88, Math.min(0.88, v)); out.writeInt16LE(Math.round(v * 32767), i * 4 + o); } }
 const hdr = Buffer.alloc(44); hdr.write("RIFF", 0); hdr.writeUInt32LE(36 + out.length, 4); hdr.write("WAVEfmt ", 8); hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(2, 22); hdr.writeUInt32LE(SR, 24); hdr.writeUInt32LE(SR * 4, 28); hdr.writeUInt16LE(4, 32); hdr.writeUInt16LE(16, 34); hdr.write("data", 36); hdr.writeUInt32LE(out.length, 40);
 const file = path.resolve(import.meta.dirname, "../public/audio/music.wav");
 fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, Buffer.concat([hdr, out]));
