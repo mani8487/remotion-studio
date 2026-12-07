@@ -23,14 +23,14 @@ type Beat = {
 };
 
 const BEATS: Beat[] = [
-  { from: 0, to: 4, scene: "room", mood: "neutral", pose: "excited", expression: "happy", facing: 0, talking: true, caption: "Meet Rohan. He just discovered investing.", x: [640, 640], height: 500 },
+  { from: 0, to: 4, scene: "room", mood: "neutral", pose: "excited", expression: "happy", facing: 0, talking: true, caption: "Meet Rohan. He just discovered investing.", x: [640, 640], height: 470 },
   { from: 4, to: 9, scene: "city", mood: "bull", pose: "walk", expression: "happy", facing: 1, caption: "He walks straight toward the green chart...", x: [200, 900] },
   { from: 9, to: 14, scene: "stage", mood: "bull", pose: "idle", expression: "smirk", facing: 0, caption: "Everything goes up. Easy money, right?", x: [400, 400] },
   { from: 14, to: 17, scene: "stage", mood: "bear", pose: "panic", expression: "shocked", facing: 0, caption: "Then the market turns red.", x: [400, 400] },
   { from: 17, to: 20, scene: "stage", mood: "bear", pose: "slump", expression: "sad", facing: 0, caption: "He sold at the bottom.", x: [400, 400] },
   { from: 20, to: 23, scene: "room", mood: "neutral", pose: "think", expression: "smirk", facing: 0, talking: true, caption: "The fix is boring...", x: [640, 640] },
   { from: 23, to: 26, scene: "room", mood: "neutral", pose: "point", expression: "happy", facing: 0, talking: true, caption: "Buy slowly. Hold long.", x: [560, 560] },
-  { from: 26, to: 30, scene: "vault", mood: "bull", pose: "excited", expression: "happy", facing: 0, talking: true, caption: "Follow for more money explainers.", x: [400, 400], height: 500 },
+  { from: 26, to: 30, scene: "vault", mood: "bull", pose: "excited", expression: "happy", facing: 0, talking: true, caption: "Follow for more money explainers.", x: [400, 400], height: 470 },
 ];
 
 const BeatView: React.FC<{ b: Beat }> = ({ b }) => {
@@ -38,7 +38,7 @@ const BeatView: React.FC<{ b: Beat }> = ({ b }) => {
   const len = (b.to - b.from) * FPS;
   const x = interpolate(frame, [0, len], b.x, { extrapolateRight: "clamp" });
   const fade = Math.min(1, frame / 6);
-  const h = b.height ?? 560;
+  const h = b.height ?? 500;
   return (
     <AbsoluteFill style={{ opacity: fade }}>
       <World scene={b.scene} mood={b.mood} shadowX={x} />
